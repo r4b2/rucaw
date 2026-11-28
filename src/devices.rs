@@ -17,12 +17,14 @@ use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::STGM_READ;
 use windows::Win32::System::Variant::{VT_BOOL, VT_CLSID, VT_I4, VT_LPWSTR, VT_UI4, VT_UI8};
 
+/// Direction of an audio device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeviceFlow {
     Render,
     Capture,
 }
 
+/// Which device directions [`list_devices`] returns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FlowFilter {
     Render,
@@ -30,6 +32,7 @@ pub enum FlowFilter {
     All,
 }
 
+/// Connection state of an audio device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeviceState {
     Active,
@@ -38,6 +41,7 @@ pub enum DeviceState {
     Unplugged,
 }
 
+/// Role for which Windows picks a default device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeviceRole {
     Console,
@@ -45,6 +49,7 @@ pub enum DeviceRole {
     Communications,
 }
 
+/// An audio endpoint device.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Device {
     pub id: String,
@@ -196,6 +201,7 @@ fn decode(value: &PROPVARIANT) -> Option<PropValue> {
     }
 }
 
+/// Lists audio devices, by default every flow in the active state.
 pub fn list_devices(options: &ListDevicesOptions) -> Result<Vec<Device>> {
     let flow = options.flow.unwrap_or(FlowFilter::All).to_windows();
     let mask = match &options.state {
@@ -231,12 +237,15 @@ pub fn get_default_device(flow: DeviceFlow, role: Option<DeviceRole>) -> Result<
     Ok(device.as_ref().and_then(to_device))
 }
 
+/// Looks up a device by endpoint id. `Ok(None)` when it does not exist.
 pub fn get_device(id: &str) -> Result<Option<Device>> {
     let _com = com_guard()?;
     let device = resolve_device(Some(id))?;
     Ok(device.as_ref().and_then(to_device))
 }
 
+/// Reads the property store of a device, keyed like pycaw (`"{FMTID} pid"`). `Ok(None)` when the
+/// device is missing; individual properties that fail to read are skipped.
 pub fn get_device_properties(id: &str) -> Result<Option<BTreeMap<String, PropValue>>> {
     let _com = com_guard()?;
     let Some(device) = resolve_device(Some(id))? else {

@@ -3,12 +3,14 @@ use crate::error::{Error, Result};
 use windows::core::Interface;
 use windows::Win32::Media::Audio::Endpoints::{IAudioEndpointVolume, IAudioMeterInformation};
 
+/// Volume of one endpoint channel.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ChannelVolume {
     pub volume: f32,
     pub volume_db: f32,
 }
 
+/// Decibel range the endpoint volume accepts.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VolumeRange {
     pub min_db: f32,
@@ -16,12 +18,14 @@ pub struct VolumeRange {
     pub increment_db: f32,
 }
 
+/// Hardware volume step position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VolumeStep {
     pub current: u32,
     pub count: u32,
 }
 
+/// Snapshot of a device's endpoint volume, as returned by [`get_endpoint_volume`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct EndpointVolume {
     pub volume: f32,
@@ -82,6 +86,8 @@ fn volume_range(endpoint: &IAudioEndpointVolume) -> Result<VolumeRange> {
     })
 }
 
+/// Reads the endpoint volume of `device_id` (default render/console device when `None`).
+/// `Ok(None)` when the device is missing.
 pub fn get_endpoint_volume(device_id: Option<&str>) -> Result<Option<EndpointVolume>> {
     with_endpoint(device_id, |ep| unsafe {
         let read = || win("failed to read endpoint volume");
@@ -112,7 +118,7 @@ pub fn get_endpoint_volume(device_id: Option<&str>) -> Result<Option<EndpointVol
 fn validate_db(db: f32, min_db: f32, max_db: f32) -> Result<()> {
     if !db.is_finite() || db < min_db || db > max_db {
         return Err(Error::InvalidArgument(format!(
-            "volumeDb must be between {min_db} and {max_db} dB, got {db}"
+            "volume_db must be between {min_db} and {max_db} dB, got {db}"
         )));
     }
     Ok(())
@@ -132,6 +138,8 @@ fn applied(result: Result<Option<()>>) -> Result<bool> {
     result.map(|done| done.is_some())
 }
 
+/// Sets the master 0..1 volume of `device_id` (default render/console device when `None`).
+/// `InvalidArgument` outside 0..1; `false` when the device is missing.
 pub fn set_endpoint_volume(volume: f32, device_id: Option<&str>) -> Result<bool> {
     validate_volume(f64::from(volume))?;
     applied(with_endpoint(device_id, |ep| {
@@ -140,11 +148,13 @@ pub fn set_endpoint_volume(volume: f32, device_id: Option<&str>) -> Result<bool>
     }))
 }
 
+/// Sets the master volume in dB of `device_id` (default render/console device when `None`).
+/// `InvalidArgument` if not finite or outside the device's range; `false` when the device is missing.
 pub fn set_endpoint_volume_db(db: f32, device_id: Option<&str>) -> Result<bool> {
     // Reject NaN/Infinity up front so they fail even for an unknown device.
     if !db.is_finite() {
         return Err(Error::InvalidArgument(format!(
-            "volumeDb must be a finite number, got {db}"
+            "volume_db must be a finite number, got {db}"
         )));
     }
     applied(with_endpoint(device_id, |ep| {
@@ -155,12 +165,17 @@ pub fn set_endpoint_volume_db(db: f32, device_id: Option<&str>) -> Result<bool> 
     }))
 }
 
+/// Mutes or unmutes `device_id` (default render/console device when `None`). `false` when the
+/// device is missing.
 pub fn set_endpoint_mute(muted: bool, device_id: Option<&str>) -> Result<bool> {
     applied(with_endpoint(device_id, |ep| {
         unsafe { ep.SetMute(muted, event_context()) }.map_err(win("failed to set endpoint mute"))
     }))
 }
 
+/// Sets the 0..1 volume of one channel of `device_id` (default render/console device when
+/// `None`). `InvalidArgument` for a volume outside 0..1 or a channel out of range; `false` when
+/// the device is missing.
 pub fn set_endpoint_channel_volume(
     channel: u32,
     volume: f32,

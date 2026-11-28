@@ -5,7 +5,7 @@ use crate::com::{
 use crate::error::{Error, Result};
 use std::path::Path;
 use windows::core::{Interface, GUID, HSTRING, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, MAX_PATH, S_OK};
+use windows::Win32::Foundation::{CloseHandle, S_OK};
 use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
 use windows::Win32::Media::Audio::{
     AudioSessionState, AudioSessionStateActive, AudioSessionStateExpired,
@@ -16,6 +16,7 @@ use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
+/// Lifecycle state of an audio session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionState {
     Inactive,
@@ -34,6 +35,7 @@ impl SessionState {
     }
 }
 
+/// One audio session on a render device, as returned by [`list_sessions`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct AudioSession {
     pub pid: u32,
@@ -52,6 +54,7 @@ pub struct AudioSession {
     pub is_system_sounds: bool,
 }
 
+/// Options for [`list_sessions`].
 #[derive(Debug, Clone, Default)]
 pub struct ListSessionsOptions {
     /// Default render endpoint when `None`.
@@ -85,7 +88,8 @@ pub(crate) fn read_string(result: windows::core::Result<PWSTR>) -> String {
 fn process_name_for_pid(pid: u32) -> Option<String> {
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-        let mut buffer = [0u16; MAX_PATH as usize];
+        // 32768 wide chars: the longest path the Win32 API can return.
+        let mut buffer = vec![0u16; 32768];
         let mut size = buffer.len() as u32;
         let result = QueryFullProcessImageNameW(
             handle,
@@ -152,6 +156,8 @@ fn each_session<T>(
     Ok(results)
 }
 
+/// Lists the audio sessions on a render device. Empty when the device is missing, disabled or unplugged;
+/// the system sounds session is included only with `include_system_sounds`.
 pub fn list_sessions(opts: &ListSessionsOptions) -> Result<Vec<AudioSession>> {
     each_session(opts.device_id.as_deref(), |control, pid| {
         session_info(control, pid, opts.include_system_sounds)
@@ -276,14 +282,20 @@ fn process_target(process_name: &str) -> Target {
     }
 }
 
+/// Sets the 0..1 volume of every session of `process_name` on the default render device.
+/// Errors with `InvalidArgument` for a volume outside 0..1. Returns the number of sessions changed (0 when nothing matches or the device is missing).
 pub fn set_process_volume(process_name: &str, volume: f32) -> Result<usize> {
     set_volume(&process_target(process_name), volume)
 }
 
+/// Mutes or unmutes every session of `process_name` on the default render device.
+/// Returns the number of sessions changed (0 when nothing matches or the device is missing).
 pub fn set_process_mute(process_name: &str, muted: bool) -> Result<usize> {
     set_mute(&process_target(process_name), muted)
 }
 
+/// Sets the 0..1 volume of every session matching `target`. Errors with `InvalidArgument` for a
+/// volume outside 0..1. Returns the number of sessions changed (0 when nothing matches or the device is missing).
 pub fn set_volume(target: &Target, volume: f32) -> Result<usize> {
     validate_volume(f64::from(volume))?;
     apply_to(target, |control| unsafe {
@@ -293,6 +305,7 @@ pub fn set_volume(target: &Target, volume: f32) -> Result<usize> {
     })
 }
 
+/// Mutes or unmutes every session matching `target`. Returns the number of sessions changed (0 when nothing matches or the device is missing).
 pub fn set_mute(target: &Target, muted: bool) -> Result<usize> {
     apply_to(target, |control| unsafe {
         control
@@ -340,11 +353,12 @@ fn parse_guid(value: &str) -> Result<GUID> {
         .unwrap_or(value);
     GUID::try_from(inner).map_err(|_| {
         Error::InvalidArgument(format!(
-            "groupingParam must be a GUID string, got {value:?}"
+            "grouping_param must be a GUID string, got {value:?}"
         ))
     })
 }
 
+/// Sets the display name of every session matching `target`. Returns the number of sessions changed (0 when nothing matches or the device is missing).
 pub fn set_display_name(target: &Target, name: &str) -> Result<usize> {
     let name = HSTRING::from(name);
     apply_to(target, |control| unsafe {
@@ -352,6 +366,7 @@ pub fn set_display_name(target: &Target, name: &str) -> Result<usize> {
     })
 }
 
+/// Sets the icon path of every session matching `target`. Returns the number of sessions changed (0 when nothing matches or the device is missing).
 pub fn set_icon_path(target: &Target, path: &str) -> Result<usize> {
     let path = HSTRING::from(path);
     apply_to(target, |control| unsafe {
@@ -359,6 +374,8 @@ pub fn set_icon_path(target: &Target, path: &str) -> Result<usize> {
     })
 }
 
+/// Sets the grouping GUID (`XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX`, braces optional) of every
+/// session matching `target`; `InvalidArgument` if `param` is not a GUID. Returns the number of sessions changed (0 when nothing matches or the device is missing).
 pub fn set_grouping_param(target: &Target, param: &str) -> Result<usize> {
     let guid = parse_guid(param)?;
     apply_to(target, |control| unsafe {
