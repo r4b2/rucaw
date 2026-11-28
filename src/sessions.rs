@@ -256,8 +256,7 @@ fn map_matching<T>(
 }
 
 /// The controls of every session matching `target`, e.g. to register notifications on.
-// TODO(task 3): drop the allow once notifications use this
-#[allow(dead_code)]
+/// Callers must keep COM initialized while they hold them.
 pub(crate) fn matching_sessions(target: &Target) -> Result<Vec<IAudioSessionControl2>> {
     map_matching(target, |control| Some(control.clone()))
 }

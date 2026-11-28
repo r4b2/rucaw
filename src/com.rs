@@ -1,6 +1,3 @@
-// TODO(task 2-4): remove once consumers exist
-#![allow(dead_code)]
-
 use crate::error::{Error, Result};
 use std::sync::OnceLock;
 use windows::core::{Interface, GUID, HRESULT, HSTRING, PWSTR};

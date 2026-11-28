@@ -119,6 +119,12 @@ impl DeviceState {
 }
 
 impl DeviceRole {
+    pub(crate) fn from_windows(role: ERole) -> Option<Self> {
+        [Self::Console, Self::Multimedia, Self::Communications]
+            .into_iter()
+            .find(|r| r.to_windows() == role)
+    }
+
     pub(crate) fn to_windows(self) -> ERole {
         match self {
             Self::Console => eConsole,
@@ -165,7 +171,7 @@ fn to_device(device: &IMMDevice) -> Option<Device> {
 }
 
 /// pycaw's `str(PROPERTYKEY)`: `"{FMTID} pid"` with an uppercase, braced GUID.
-fn property_key_name(key: &PROPERTYKEY) -> String {
+pub(crate) fn property_key_name(key: &PROPERTYKEY) -> String {
     format!("{} {}", format_guid(&key.fmtid), key.pid)
 }
 

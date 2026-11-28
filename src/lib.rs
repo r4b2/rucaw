@@ -5,6 +5,7 @@ mod com;
 mod devices;
 mod endpoint;
 mod error;
+mod events;
 mod policy_config;
 mod sessions;
 
@@ -18,6 +19,12 @@ pub use endpoint::{
     EndpointVolume, VolumeRange, VolumeStep,
 };
 pub use error::{Error, Result};
+pub use events::device::{on_device_event, DeviceEvent};
+pub use events::endpoint::{on_endpoint_volume_change, EndpointVolumeEvent};
+pub use events::session::{
+    on_duck_event, on_session_created, on_session_event, DisconnectReason, DuckEvent, SessionEvent,
+};
+pub use events::Subscription;
 pub use policy_config::set_default_device;
 pub use sessions::{
     get_channel_volumes, get_peak, list_sessions, set_channel_volume, set_display_name,

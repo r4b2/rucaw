@@ -53,7 +53,7 @@ fn with_activated<I: Interface, T>(
 }
 
 /// Runs `f` against the endpoint volume control of `device_id`; see `with_activated`.
-fn with_endpoint<T>(
+pub(crate) fn with_endpoint<T>(
     device_id: Option<&str>,
     f: impl FnOnce(&IAudioEndpointVolume) -> Result<T>,
 ) -> Result<Option<T>> {
