@@ -2,7 +2,6 @@ use super::{Callback, MtaUsage, Subscription};
 use crate::com::{is_self_initiated, win};
 use crate::endpoint::with_endpoint;
 use crate::error::Result;
-use std::sync::Arc;
 use windows::core::{implement, GUID};
 use windows::Win32::Media::Audio::Endpoints::{
     IAudioEndpointVolume, IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl,
@@ -52,7 +51,7 @@ impl IAudioEndpointVolumeCallback_Impl for EndpointVolumeNotifier_Impl {
                 channels,
             )
         };
-        (self.callback)(event);
+        self.callback.call(event);
         Ok(())
     }
 }
@@ -60,23 +59,25 @@ impl IAudioEndpointVolumeCallback_Impl for EndpointVolumeNotifier_Impl {
 /// Subscribes to master volume, mute and channel volume changes on `device_id` (default
 /// render device when `None`). `Ok(None)` when the device doesn't exist or can't be activated.
 ///
-/// `callback` runs on a Windows notification thread: keep it short, and never drop the
-/// returned [`Subscription`] from inside it. Fails with `InvalidArgument` when called from a
-/// single-threaded COM apartment (see [`Subscription`]).
+/// `callback` runs on a Windows notification thread: keep it short, and never drop the returned
+/// [`Subscription`] from inside it (that deadlocks). Fails with `InvalidArgument` when called
+/// from a single-threaded COM apartment (see [`Subscription`]).
 pub fn on_endpoint_volume_change(
     device_id: Option<&str>,
     callback: impl Fn(EndpointVolumeEvent) + Send + Sync + 'static,
 ) -> Result<Option<Subscription>> {
     with_endpoint(device_id, |endpoint| {
         let mta = MtaUsage::new()?;
+        let callback = Callback::new(callback);
         let notifier: IAudioEndpointVolumeCallback = EndpointVolumeNotifier {
-            callback: Arc::new(callback),
+            callback: callback.clone(),
         }
         .into();
         unsafe { endpoint.RegisterControlChangeNotify(&notifier) }
             .map_err(win("failed to register endpoint volume notifications"))?;
         Ok(Subscription::new(
             mta,
+            &callback,
             (endpoint.clone(), notifier),
             |(endpoint, notifier): (IAudioEndpointVolume, IAudioEndpointVolumeCallback)| {
                 // Failing here only means the device is gone; dropping `notifier` releases the

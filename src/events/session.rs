@@ -5,7 +5,6 @@ use crate::sessions::{
     matching_sessions, read_string, session_info, session_manager, AudioSession, SessionState,
     Target,
 };
-use std::sync::Arc;
 use windows::core::{implement, Interface, Ref, BOOL, GUID, PCWSTR};
 use windows::Win32::Media::Audio::{
     AudioSessionDisconnectReason, AudioSessionState, DisconnectReasonDeviceRemoval,
@@ -141,7 +140,7 @@ impl IAudioSessionNotification_Impl for SessionCreatedNotifier_Impl {
                 session_info(&control, pid, true)
             });
         if let Some(event) = event {
-            (self.callback)(event);
+            self.callback.call(event);
         }
         Ok(())
     }
@@ -158,7 +157,7 @@ struct SessionEventsNotifier {
 impl SessionEventsNotifier_Impl {
     fn emit(&self, event: Option<SessionEvent>) {
         if let Some(event) = event {
-            (self.callback)(event);
+            self.callback.call(event);
         }
     }
 }
@@ -279,7 +278,7 @@ struct DuckNotifier {
 
 impl IAudioVolumeDuckNotification_Impl for DuckNotifier_Impl {
     fn OnVolumeDuckNotification(&self, id: &PCWSTR, count: u32) -> windows::core::Result<()> {
-        (self.callback)(DuckEvent::Duck {
+        self.callback.call(DuckEvent::Duck {
             instance_id: unsafe { wide(id) },
             active_session_count: count,
         });
@@ -287,7 +286,7 @@ impl IAudioVolumeDuckNotification_Impl for DuckNotifier_Impl {
     }
 
     fn OnVolumeUnduckNotification(&self, id: &PCWSTR) -> windows::core::Result<()> {
-        (self.callback)(DuckEvent::Unduck {
+        self.callback.call(DuckEvent::Unduck {
             instance_id: unsafe { wide(id) },
         });
         Ok(())
@@ -298,20 +297,21 @@ impl IAudioVolumeDuckNotification_Impl for DuckNotifier_Impl {
 /// callback gets the session as `list_sessions` reports it (system sounds included).
 /// `Ok(None)` when the device doesn't exist or can't be activated.
 ///
-/// `callback` runs on a Windows notification thread: keep it short, and never drop the
-/// returned [`Subscription`] from inside it. Fails with `InvalidArgument` when called from a
-/// single-threaded COM apartment (see [`Subscription`]).
+/// `callback` runs on a Windows notification thread: keep it short, and never drop the returned
+/// [`Subscription`] from inside it (that deadlocks). Fails with `InvalidArgument` when called
+/// from a single-threaded COM apartment (see [`Subscription`]).
 pub fn on_session_created(
     device_id: Option<&str>,
     callback: impl Fn(AudioSession) + Send + Sync + 'static,
 ) -> Result<Option<Subscription>> {
     let _com = com_guard()?;
     let mta = MtaUsage::new()?;
+    let callback = Callback::new(callback);
     let Some(manager) = session_manager(device_id)? else {
         return Ok(None);
     };
     let notifier: IAudioSessionNotification = SessionCreatedNotifier {
-        callback: Arc::new(callback),
+        callback: callback.clone(),
     }
     .into();
     unsafe {
@@ -324,6 +324,7 @@ pub fn on_session_created(
     }
     Ok(Some(Subscription::new(
         mta,
+        &callback,
         (manager, notifier),
         |(manager, notifier): (IAudioSessionManager2, IAudioSessionNotification)| {
             // Failing here only means the device is gone; dropping `notifier` releases the
@@ -338,9 +339,9 @@ pub fn on_session_created(
 /// matches.
 ///
 /// `callback` runs on a Windows notification thread (possibly several at once, one per
-/// session): keep it short, and never drop the returned [`Subscription`] from inside it. Fails
-/// with `InvalidArgument` when called from a single-threaded COM apartment (see
-/// [`Subscription`]).
+/// session): keep it short, and never drop the returned [`Subscription`] from inside it (that
+/// deadlocks). Fails with `InvalidArgument` when called from a single-threaded COM apartment
+/// (see [`Subscription`]).
 pub fn on_session_event(
     target: &Target,
     callback: impl Fn(SessionEvent) + Send + Sync + 'static,
@@ -348,13 +349,13 @@ pub fn on_session_event(
     // Taken first: it keeps COM initialized for as long as the controls below live.
     let _com = com_guard()?;
     let mta = MtaUsage::new()?;
+    let callback = Callback::new(callback);
     let controls = matching_sessions(target)?;
-    let callback: Callback<SessionEvent> = Arc::new(callback);
     let mut registered: Vec<(IAudioSessionControl2, IAudioSessionEvents)> = Vec::new();
     for control in controls {
         let instance_id = read_string(unsafe { control.GetSessionInstanceIdentifier() });
         let notifier: IAudioSessionEvents = SessionEventsNotifier {
-            callback: Arc::clone(&callback),
+            callback: callback.clone(),
             instance_id,
         }
         .into();
@@ -368,6 +369,7 @@ pub fn on_session_event(
     }
     Ok(Some(Subscription::new(
         mta,
+        &callback,
         registered,
         |registered: Vec<(IAudioSessionControl2, IAudioSessionEvents)>| {
             for (control, notifier) in registered {
@@ -381,20 +383,21 @@ pub fn on_session_event(
 /// (default render device when `None`). `Ok(None)` when the device doesn't exist or can't be
 /// activated.
 ///
-/// `callback` runs on a Windows notification thread: keep it short, and never drop the
-/// returned [`Subscription`] from inside it. Fails with `InvalidArgument` when called from a
-/// single-threaded COM apartment (see [`Subscription`]).
+/// `callback` runs on a Windows notification thread: keep it short, and never drop the returned
+/// [`Subscription`] from inside it (that deadlocks). Fails with `InvalidArgument` when called
+/// from a single-threaded COM apartment (see [`Subscription`]).
 pub fn on_duck_event(
     device_id: Option<&str>,
     callback: impl Fn(DuckEvent) + Send + Sync + 'static,
 ) -> Result<Option<Subscription>> {
     let _com = com_guard()?;
     let mta = MtaUsage::new()?;
+    let callback = Callback::new(callback);
     let Some(manager) = session_manager(device_id)? else {
         return Ok(None);
     };
     let notifier: IAudioVolumeDuckNotification = DuckNotifier {
-        callback: Arc::new(callback),
+        callback: callback.clone(),
     }
     .into();
     // A null session id asks for every session's duck notifications.
@@ -402,6 +405,7 @@ pub fn on_duck_event(
         .map_err(win("failed to register duck notifications"))?;
     Ok(Some(Subscription::new(
         mta,
+        &callback,
         (manager, notifier),
         |(manager, notifier): (IAudioSessionManager2, IAudioVolumeDuckNotification)| {
             let _ = unsafe { manager.UnregisterDuckNotification(&notifier) };

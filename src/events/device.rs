@@ -2,7 +2,6 @@ use super::{Callback, MtaUsage, Subscription};
 use crate::com::{com_guard, device_enumerator, win};
 use crate::devices::{property_key_name, DeviceFlow, DeviceRole, DeviceState};
 use crate::error::Result;
-use std::sync::Arc;
 use windows::core::{implement, PCWSTR};
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Media::Audio::{
@@ -69,7 +68,7 @@ struct DeviceNotifier {
 impl DeviceNotifier {
     fn emit(&self, event: Option<DeviceEvent>) {
         if let Some(event) = event {
-            (self.callback)(event);
+            self.callback.call(event);
         }
     }
 }
@@ -117,23 +116,25 @@ impl IMMNotificationClient_Impl for DeviceNotifier_Impl {
 
 /// Subscribes to device add/remove/state/default/property changes on every device.
 ///
-/// `callback` runs on a Windows notification thread: keep it short, and never drop the
-/// returned [`Subscription`] from inside it. Fails with `InvalidArgument` when called from a
-/// single-threaded COM apartment (see [`Subscription`]).
+/// `callback` runs on a Windows notification thread: keep it short, and never drop the returned
+/// [`Subscription`] from inside it (that deadlocks). Fails with `InvalidArgument` when called
+/// from a single-threaded COM apartment (see [`Subscription`]).
 pub fn on_device_event(
     callback: impl Fn(DeviceEvent) + Send + Sync + 'static,
 ) -> Result<Subscription> {
     let _com = com_guard()?;
     let mta = MtaUsage::new()?;
+    let callback = Callback::new(callback);
     let enumerator = device_enumerator()?;
     let client: IMMNotificationClient = DeviceNotifier {
-        callback: Arc::new(callback),
+        callback: callback.clone(),
     }
     .into();
     unsafe { enumerator.RegisterEndpointNotificationCallback(&client) }
         .map_err(win("failed to register device notifications"))?;
     Ok(Subscription::new(
         mta,
+        &callback,
         (enumerator, client),
         |(enumerator, client): (IMMDeviceEnumerator, IMMNotificationClient)| {
             // Failing here only means it's already gone; dropping `client` releases the
