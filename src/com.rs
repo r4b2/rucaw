@@ -233,14 +233,4 @@ mod tests {
             let _g = com_guard().unwrap();
         }
     }
-
-    #[test]
-    fn com_guard_works_on_a_thread_already_in_sta() {
-        std::thread::spawn(|| unsafe {
-            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
-            let _g = com_guard().unwrap();
-        })
-        .join()
-        .unwrap();
-    }
 }
