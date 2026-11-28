@@ -5,14 +5,25 @@ fn main() -> rucaw::Result<()> {
     match args.as_slice() {
         [] => {
             for s in rucaw::list_sessions(&rucaw::ListSessionsOptions::default())? {
-                println!("{:>6}  {:<30} {:>5.2}  {:?}", s.pid, s.process_name, s.volume, s.state);
+                println!(
+                    "{:>6}  {:<30} {:>5.2}  {:?}",
+                    s.pid, s.process_name, s.volume, s.state
+                );
             }
         }
         [name, vol] => {
-            let vol: f32 = vol.parse().expect("volume must be a number");
-            println!("{} session(s) updated", rucaw::set_process_volume(name, vol)?);
+            let vol: f32 = vol.parse().map_err(|_| {
+                rucaw::Error::InvalidArgument(format!("volume must be a number: {vol}"))
+            })?;
+            println!(
+                "{} session(s) updated",
+                rucaw::set_process_volume(name, vol)?
+            );
         }
-        _ => eprintln!("usage: mixer [<process_name> <volume>]"),
+        _ => {
+            eprintln!("usage: mixer [<process_name> <volume>]");
+            std::process::exit(2);
+        }
     }
     Ok(())
 }
