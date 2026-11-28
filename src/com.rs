@@ -217,8 +217,14 @@ mod tests {
     fn validate_volume_rejects_out_of_range_and_nan() {
         assert!(validate_volume(0.0).is_ok());
         assert!(validate_volume(1.0).is_ok());
-        assert!(matches!(validate_volume(1.01), Err(Error::InvalidArgument(_))));
-        assert!(matches!(validate_volume(f64::NAN), Err(Error::InvalidArgument(_))));
+        assert!(matches!(
+            validate_volume(1.01),
+            Err(Error::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            validate_volume(f64::NAN),
+            Err(Error::InvalidArgument(_))
+        ));
     }
 
     #[test]
