@@ -5,7 +5,7 @@
 //! return quickly (hand work off, e.g. through a channel) and must not drop their own
 //! `Subscription`: that deadlocks, since dropping waits for running callbacks to finish (and
 //! Windows forbids unregistering from inside a notification callback anyway). A panic in a
-//! callback aborts the process, since it would unwind into Windows.
+//! callback is caught and discarded, since unwinding into Windows would abort the process.
 
 pub(crate) mod device;
 pub(crate) mod endpoint;
@@ -13,6 +13,7 @@ pub(crate) mod session;
 
 use crate::com::win;
 use crate::error::{Error, Result};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Arc, PoisonError, RwLock};
 use windows::Win32::System::Com::{
     CoDecrementMTAUsage, CoGetApartmentType, CoIncrementMTAUsage, APTTYPE, APTTYPEQUALIFIER,
@@ -21,7 +22,7 @@ use windows::Win32::System::Com::{
 
 /// Open while its subscription lives. Callbacks run under the read lock, so they still run in
 /// parallel; closing takes the write lock, so it waits for running callbacks, and none start
-/// afterwards. A poisoned lock can't occur in practice (a callback panic aborts); its value is
+/// afterwards. A poisoned lock can't occur in practice (callback panics are caught); its value is
 /// used as-is rather than panicking in `Drop`.
 #[derive(Clone)]
 struct Gate(Arc<RwLock<bool>>);
@@ -59,7 +60,8 @@ impl<T> Callback<T> {
     pub(crate) fn call(&self, event: T) {
         let open = self.gate.0.read().unwrap_or_else(PoisonError::into_inner);
         if *open {
-            (self.f)(event);
+            // Never unwind into Windows; the panic payload is dropped.
+            let _ = catch_unwind(AssertUnwindSafe(|| (self.f)(event)));
         }
     }
 }
@@ -112,8 +114,10 @@ impl<T> MtaObjects<T> {
 }
 
 /// A live notification registration. Dropping it waits for any running callback to return,
-/// then unregisters: once `drop` returns, the callback never runs again. It may be dropped on
-/// any thread, but never from inside its own callback, which deadlocks.
+/// then unregisters: once `drop` returns, the callback never runs again. Subscribe and drop it
+/// from MTA threads or threads without COM initialized, not from STA threads (subscribing on
+/// one fails with `InvalidArgument`). Never drop it from inside its own callback, which
+/// deadlocks.
 #[must_use = "dropping a Subscription unregisters it immediately"]
 pub struct Subscription {
     gate: Gate,
@@ -198,6 +202,13 @@ mod tests {
         callback.gate.close();
         callback.call(2);
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), vec![1]);
+    }
+
+    #[test]
+    fn a_panicking_callback_does_not_propagate() {
+        let callback = Callback::new(|()| panic!("boom"));
+        callback.call(());
+        callback.call(());
     }
 
     #[test]
